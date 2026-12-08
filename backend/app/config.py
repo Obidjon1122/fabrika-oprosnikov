@@ -23,10 +23,10 @@ class Settings(BaseSettings):
     # auto | none | gemini | groq
     llm_provider: str = "auto"
     gemini_api_key: str = ""
-    gemini_model: str = "gemini-2.5-flash"
+    gemini_model: str = "gemini-flash-lite-latest"
     groq_api_key: str = ""
     groq_model: str = "llama-3.3-70b-versatile"
-    llm_timeout: float = 60.0
+    llm_timeout: float = 90.0
 
     http_timeout: float = 15.0
     http_retries: int = 2
