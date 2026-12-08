@@ -56,13 +56,19 @@ def score(components: dict, weights: dict[str, float]) -> float:
 
 
 def explain(views_1d: int, avg_7d: float | None, growth: float, trend: dict | None, components: dict,
-            weights: dict[str, float], pageviews_date: str) -> list[str]:
+            weights: dict[str, float], pageviews_date: str, estimated: bool = False) -> list[str]:
     """Human-readable reasons why the topic is considered popular (shown in the UI)."""
     out = [
         f"{views_1d:,} просмотров статьи за {pageviews_date} (Wikimedia Pageviews)".replace(",", " ")
         + f" → вклад {100 * weights['views'] * components.get('views', 0):.1f}",
     ]
-    if avg_7d:
+    if avg_7d and estimated:
+        out.append(
+            f"Интерес вырос минимум в {growth:.1f} раза: в часть дней прошлой недели статьи не было в топ-1000"
+            f" (меньше {avg_7d:,.0f} просмотров/день) — рост оценён снизу".replace(",", " ")
+            + f" → вклад {100 * weights['growth'] * components.get('growth', 0):.1f}"
+        )
+    elif avg_7d:
         if growth >= 1.15:
             out.append(
                 f"Интерес вырос в {growth:.1f} раза к среднему за прошлую неделю ({avg_7d:,.0f}/день)".replace(",", " ")

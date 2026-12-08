@@ -47,28 +47,46 @@ def _topics_payload(db: Session, include_hidden: bool = False) -> dict:
     counts = _quiz_counts(db)
     items = sorted((topic_brief(t, params, counts) for t in rows), key=lambda x: -x["score"])
     hidden_count = db.query(Topic).filter(Topic.is_current.is_(True), Topic.hidden.is_(True)).count()
+    # topics that already have quizzes stay reachable after they leave today's top
+    earlier = [db.get(Topic, tid) for tid in counts]
+    earlier = [t for t in earlier if t is not None and not t.is_current]
     return {
         "topics": items, "meta": topics_service.get_meta(db), "weights": normalized_weights(params),
         "formula": FORMULA, "hidden_count": hidden_count, "data_mode": settings.data_mode,
+        "refreshing": topics_service.refreshing(),
+        "earlier": sorted((topic_brief(t, params, counts) for t in earlier), key=lambda x: x["title"]),
     }
+
+
+async def _refresh(db: Session, force: bool) -> None:
+    """Offline: load the snapshot synchronously (instant). Otherwise never block the request:
+    show what is stored (or the snapshot on an empty DB in auto mode) and refresh in the background."""
+    if not force and not topics_service.topics_stale(db):
+        return
+    if settings.data_mode == "offline":
+        try:
+            topics_service.load_snapshot_topics(db)
+        except SourceError as e:
+            raise from_source_error(e, "topics") from e
+        return
+    if settings.data_mode == "auto" and not topics_service.has_current(db):
+        try:
+            topics_service.load_snapshot_topics(db)
+            topics_service.mark_needs_refresh(db)
+        except SourceError:
+            pass  # no snapshot: wait for the live refresh
+    topics_service.start_refresh()
 
 
 @router.get("/topics")
 async def list_topics(include_hidden: bool = False, db: Session = Depends(get_db)):
-    if topics_service.topics_stale(db):
-        try:
-            await topics_service.refresh_topics(db)
-        except SourceError as e:
-            raise from_source_error(e, "topics") from e
+    await _refresh(db, force=False)
     return _topics_payload(db, include_hidden)
 
 
 @router.post("/topics/refresh")
 async def refresh_topics(db: Session = Depends(get_db)):
-    try:
-        await topics_service.refresh_topics(db)
-    except SourceError as e:
-        raise from_source_error(e, "topics") from e
+    await _refresh(db, force=True)
     return _topics_payload(db)
 
 

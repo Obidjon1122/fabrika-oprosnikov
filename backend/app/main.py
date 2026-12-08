@@ -54,13 +54,8 @@ async def seed_demo() -> None:
             for x in q.questions:
                 x.status = "approved"
         db.commit()
-        # let the first /api/topics request try live data (the snapshot stays as a fallback)
-        from .models import KV
-
-        kv = db.get(KV, topics_service.META_KEY)
-        if kv:
-            db.delete(kv)
-            db.commit()
+        # the first /api/topics request shows the snapshot at once and loads live data in the background
+        topics_service.mark_needs_refresh(db)
         log.info("demo quizzes created for %s", topic.title)
     except Exception:  # noqa: BLE001 — demo seed must never block start-up
         log.exception("demo seed failed")

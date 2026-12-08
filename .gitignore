@@ -16,6 +16,7 @@ frontend/dist/
 frontend/test-results/
 frontend/playwright-report/
 frontend/.vite/
+*.tsbuildinfo
 
 # Secrets & local config
 .env

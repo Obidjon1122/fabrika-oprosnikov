@@ -66,13 +66,20 @@ async def latest_top(client: httpx.AsyncClient, lang: str, today: date | None = 
     raise last_err or SourceError("Wikimedia Pageviews", "нет данных за последние 3 дня")
 
 
-async def daily_views(client: httpx.AsyncClient, lang: str, title: str, start: date, end: date) -> list[int]:
+async def daily_views(client: httpx.AsyncClient, lang: str, title: str, start: date, end: date,
+                      retries: int = 3) -> list[int]:
+    """Views per day in [start, end]; days without views are returned as 0."""
     url = (
         f"{BASE}/per-article/{lang}.wikipedia/all-access/user/{_enc(title)}/daily/"
         f"{start:%Y%m%d}00/{end:%Y%m%d}00"
     )
-    data = await request(client, "GET", url, service="Wikimedia Pageviews", retries=3)
-    return [int(i.get("views", 0)) for i in data.get("items", [])]
+    data = await request(client, "GET", url, service="Wikimedia Pageviews", retries=retries)
+    by_day = {str(i.get("timestamp", ""))[:8]: int(i.get("views", 0)) for i in data.get("items", [])}
+    out, d = [], start
+    while d <= end:
+        out.append(by_day.get(f"{d:%Y%m%d}", 0))
+        d += timedelta(days=1)
+    return out
 
 
 def pageviews_tool_url(lang: str, title: str) -> str:

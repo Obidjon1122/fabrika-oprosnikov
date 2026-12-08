@@ -20,11 +20,13 @@ def topic_brief(t: Topic, params: dict, quiz_counts: dict | None = None) -> dict
     return {
         "id": t.id, "title": t.title, "description": t.description, "extract": t.extract,
         "thumbnail_url": t.thumbnail_url, "page_url": t.page_url, "rank": t.rank, "views_1d": t.views_1d,
-        "views_7d_avg": t.views_7d_avg, "growth": t.growth, "trend": t.trend, "components": comps,
+        "views_7d_avg": t.views_7d_avg, "views_7d_estimated": bool(t.views_7d_estimated), "growth": t.growth, "trend": t.trend, "components": comps,
         "score": score(comps, w),
         "contributions": {f: round(100 * w[f] * float(comps.get(f, 0)), 1) for f in w},
-        "reasons": explain(t.views_1d, t.views_7d_avg, t.growth, t.trend, comps, w, t.pageviews_date),
+        "reasons": explain(t.views_1d, t.views_7d_avg, t.growth, t.trend, comps, w, t.pageviews_date,
+                           bool(t.views_7d_estimated)),
         "pageviews_date": t.pageviews_date, "data_source": t.data_source, "hidden": t.hidden,
+        "is_current": t.is_current,
         "fetched_at": iso(t.fetched_at),
         "links": {
             "wikipedia": t.page_url,

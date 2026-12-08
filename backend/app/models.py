@@ -44,6 +44,9 @@ class Topic(Base):
     rank: Mapped[int] = mapped_column(Integer, default=0)
     views_1d: Mapped[int] = mapped_column(Integer, default=0)
     views_7d_avg: Mapped[float] = mapped_column(Float, default=0.0)
+    # True when some days of the previous week were estimated from the daily top-1000 threshold
+    # (the article was not in the top that day and the per-article API was rate-limited)
+    views_7d_estimated: Mapped[bool] = mapped_column(Boolean, default=False)
     growth: Mapped[float] = mapped_column(Float, default=1.0)
     trend: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     components: Mapped[dict] = mapped_column(JSON, default=dict)
