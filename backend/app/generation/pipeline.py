@@ -80,6 +80,23 @@ def _set_stage(job: GenerationJob, key: str, **fields) -> None:
     job.stages = stages
 
 
+def recover_interrupted_jobs(db: Session) -> int:
+    """Jobs run inside the server process. After a restart, a job that was running is marked as
+    failed at the stage it was in, so the editor sees the stage and can press «Повторить»."""
+    n = 0
+    for job in db.scalars(select(GenerationJob).where(GenerationJob.status.in_(("queued", "running")))):
+        key = job.current_stage or next((s["key"] for s in job.stages if s["status"] != "done"), STAGES[0][0])
+        msg = "сервер был перезапущен во время генерации"
+        _set_stage(job, key, status="error", error=msg, finished_at=utcnow().isoformat())
+        job.status = "error"
+        job.error = f"Этап «{STAGE_LABELS[key]}» не завершён: {msg}"
+        db.query(Quiz).filter(Quiz.job_id == job.id, Quiz.status == "generating").update(
+            {Quiz.status: "error", Quiz.error: job.error})
+        n += 1
+    db.commit()
+    return n
+
+
 async def run_job(job_id: int, from_stage: str | None = None) -> None:
     db = SessionLocal()
     try:

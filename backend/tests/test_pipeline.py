@@ -33,3 +33,22 @@ def test_failed_stage_then_retry(db):
     for q in quizzes:
         for x in q.questions:
             assert x.source_ids and x.support_snippet and x.revisions[0].status == "current"
+
+
+def test_job_interrupted_by_restart_can_be_retried(db):
+    from app.generation.pipeline import recover_interrupted_jobs
+
+    topic = Topic(lang="ru", title="Прерванная генерация", page_url="x")
+    db.add(topic)
+    db.flush()
+    job = create_job(db, topic, generator="rule")
+    job.status, job.current_stage = "running", "questions"
+    db.commit()
+    assert recover_interrupted_jobs(db) == 1
+    db.refresh(job)
+    assert job.status == "error" and "Генерация вопросов" in job.error and "перезапущен" in job.error
+    stage = next(s for s in job.stages if s["key"] == "questions")
+    assert stage["status"] == "error"
+    quizzes = db.query(Quiz).filter(Quiz.job_id == job.id).all()
+    assert len(quizzes) == 5 and all(q.status == "error" for q in quizzes)
+    assert recover_interrupted_jobs(db) == 0  # nothing left to recover

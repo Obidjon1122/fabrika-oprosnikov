@@ -69,6 +69,10 @@ async def lifespan(_app: FastAPI):
     db = SessionLocal()
     try:
         adaptation.ensure_params(db)
+        from .generation.pipeline import recover_interrupted_jobs
+
+        if n := recover_interrupted_jobs(db):
+            log.warning("%d generation job(s) were interrupted by a restart and marked as failed", n)
     finally:
         db.close()
     if settings.seed_demo:
