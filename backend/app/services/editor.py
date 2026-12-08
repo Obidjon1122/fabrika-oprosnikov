@@ -11,6 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .. import adaptation
+from ..config import settings
 from ..errors import api_error
 from ..generation.facts import Mat, Material, extract_facts
 from ..generation.llm import generate_llm_candidates
@@ -93,21 +94,37 @@ async def regenerate_question(db: Session, q: Question, generator: str = "rule")
     used = {(x.tags or {}).get("fact_key") for x in quiz.questions}
     for x in quiz.questions:
         used.update((x.tags or {}).get("covers", []))
+    note = "Черновик перегенерации: ждёт проверки редактора, текущий вопрос не изменён"
+    if generator == "auto":  # AI when a key is configured, otherwise the rule-based generator
+        generator = "llm" if settings.resolved_llm_provider != "none" and q.mechanic != "image" else "rule"
+        fallback = True
+    else:
+        fallback = False
+    cands: list[dict] = []
     if generator == "llm" and q.mechanic != "image":
         try:
             cands, _ = await generate_llm_candidates(mat, need=f"5 вопросов механики {q.mechanic}")
         except SourceError as e:
-            raise api_error(502, f"{e.service}: {e.message}", stage="questions") from e
-    else:
-        cands = generate_candidates(mat, facts, seed=random.randint(1, 10**6))
+            if not fallback:
+                raise api_error(502, f"{e.service}: {e.message}", stage="questions") from e
+            note += f" · ИИ недоступен ({e.service}: {e.message}), вариант создан по правилам"
     sources = topic_sources(db, topic.id)
-    pool = []
-    for c in cands:
-        if c["mechanic"] != q.mechanic or c["tags"].get("fact_key") in used:
-            continue
-        _, errors, warnings = check_content(c, sources)
-        if not errors:
-            pool.append({**c, "warnings": warnings})
+
+    def valid_pool(items: list[dict]) -> list[dict]:
+        out = []
+        for c in items:
+            if c["mechanic"] != q.mechanic or c["tags"].get("fact_key") in used:
+                continue
+            _, errors, warnings = check_content(c, sources)
+            if not errors:
+                out.append({**c, "warnings": warnings})
+        return out
+
+    pool = valid_pool(cands)
+    if not pool and (generator == "rule" or fallback):
+        if cands:
+            note += " · ИИ не дал подходящего проверяемого вопроса, вариант создан по правилам"
+        pool = valid_pool(generate_candidates(mat, facts, seed=random.randint(1, 10**6)))
     if not pool:
         raise api_error(422, "Не нашлось нового проверяемого факта для этой механики — отредактируйте вопрос вручную.",
                         stage="questions")
@@ -120,8 +137,7 @@ async def regenerate_question(db: Session, q: Question, generator: str = "rule")
     content = {k: best.get(k) for k in CONTENT_KEYS}
     content["tags"] = best["tags"]
     rev = QuestionRevision(version=None, status="pending", author=f"generator:{best['tags'].get('origin', generator)}",
-                           content=content, warnings=best["warnings"],
-                           note="Черновик перегенерации: ждёт проверки редактора, текущий вопрос не изменён")
+                           content=content, warnings=best["warnings"], note=note)
     q.revisions.append(rev)
     db.commit()
     return rev

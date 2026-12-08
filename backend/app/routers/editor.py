@@ -147,7 +147,7 @@ def set_enabled(qid: int, body: EnabledIn, db: Session = Depends(get_db)):
 
 
 class RegenIn(BaseModel):
-    generator: str = "rule"
+    generator: str = "auto"  # auto (AI if a key is set, else rules) | rule | llm
 
 
 @router.post("/questions/{qid}/regenerate")

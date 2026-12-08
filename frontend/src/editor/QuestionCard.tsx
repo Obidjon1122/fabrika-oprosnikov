@@ -5,7 +5,7 @@ import { SourcedImage } from "../components/SourcedImage";
 import { InlineError, LevelChip, MechanicBadge } from "../components/ui";
 import { useAction } from "../hooks";
 import type { EditorQuestion, Option, QuizDetail, Revision } from "../types";
-import { fmtDate, LEVEL_LABEL, pct } from "../util";
+import { authorLabel, fmtDate, LEVEL_LABEL, pct } from "../util";
 import QuestionForm from "./QuestionForm";
 
 export default function QuestionCard({
@@ -129,9 +129,9 @@ export default function QuestionCard({
           <button
             className="btn btn-small btn-ghost"
             disabled={act.busy || !!q.pending}
-            title="Создать новый вариант вопроса. Он попадёт в черновик и не заменит текущий без вашей проверки."
+            title="Создать новый вариант вопроса (ИИ, если задан ключ в .env, иначе генератор по правилам). Он попадёт в черновик и не заменит текущий без вашей проверки."
             onClick={async () => {
-              const r = await act.run(() => api.regenerate(q.id, "rule"));
+              const r = await act.run(() => api.regenerate(q.id, "auto"));
               if (r) onDetail(r.quiz);
             }}
           >
@@ -166,7 +166,7 @@ export default function QuestionCard({
           {history.map((r) => (
             <li key={r.id} className={`rev rev-${r.status}`}>
               <b>{r.version ? `v${r.version}` : "черновик"}</b> · {r.status === "current" ? "текущая" : r.status === "superseded" ? "заменена" : r.status === "pending" ? "ждёт проверки" : "отклонена"} ·{" "}
-              {r.author === "editor" ? "редактор" : r.author} · {fmtDate(r.created_at)}
+              {authorLabel(r.author)} · {fmtDate(r.created_at)}
               <div className="small">{r.content.prompt}</div>
               {r.note && <div className="small muted">{r.note}</div>}
             </li>
@@ -228,6 +228,7 @@ function PendingDraft({ q, rev, detail, onDetail }: { q: EditorQuestion; rev: Re
     <div className="pending">
       <div className="pending-head">
         🤖 <b>Черновик перегенерации ждёт проверки.</b> Текущий вопрос не изменён, пока вы не примете черновик.
+        {rev.note && rev.note.includes(" · ") && <div className="muted small">{rev.note.split(" · ").slice(1).join(" · ")}</div>}
       </div>
       <div className="diff">
         <div>
@@ -236,7 +237,7 @@ function PendingDraft({ q, rev, detail, onDetail }: { q: EditorQuestion; rev: Re
           <AnswerView q={q} detail={detail} />
         </div>
         <div>
-          <div className="diff-label new">Черновик · {rev.author} · {LEVEL_LABEL[c.difficulty]}</div>
+          <div className="diff-label new">Черновик · {authorLabel(rev.author)} · {LEVEL_LABEL[c.difficulty]}</div>
           <p>{c.prompt}</p>
           <AnswerView q={{ mechanic: c.mechanic, options: c.options, answer: c.answer }} detail={detail} />
           <blockquote className="small">{c.support_snippet}</blockquote>

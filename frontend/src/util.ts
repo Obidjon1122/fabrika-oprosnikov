@@ -98,3 +98,11 @@ export function splitHighlight(text: string, snippet: string): [string, string, 
   }
   return null;
 }
+
+/** Who made a revision: "editor" | "generator:rule" | "generator:llm". */
+export function authorLabel(author: string): string {
+  if (author === "editor") return "редактор";
+  if (author === "generator:llm") return "ИИ";
+  if (author.startsWith("generator")) return "генератор по правилам";
+  return author;
+}
