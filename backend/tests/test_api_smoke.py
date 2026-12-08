@@ -75,6 +75,9 @@ def test_check_scenario():
         if regen.status_code == 200:
             rev = regen.json()["revision"]
             assert rev["status"] == "pending"
+            # the response already shows the draft (the UI renders it without reloading)
+            in_resp = next(x for x in regen.json()["quiz"]["questions"] if x["id"] == q0["id"])
+            assert in_resp["pending"] and in_resp["pending"]["id"] == rev["id"]
             live = next(x for x in c.get(f"/api/quizzes/{drafts[0]['id']}").json()["questions"] if x["id"] == q0["id"])
             assert live["prompt"] == new_prompt and live["pending"]["id"] == rev["id"]
             # cannot be marked ready with a pending draft
@@ -106,8 +109,8 @@ def test_check_scenario():
         summary = c.get(f"/api/play/{st['play']['id']}").json()
         assert summary["accuracy"] == 1.0 and summary["play"]["max_streak"] == len(seen_prompts)
         assert summary["player"]["rating"] > 1000  # adaptation: player level went up
-        if q0["id"] in {a["question_id"] for a in summary["answers"]}:
-            assert new_prompt in seen_prompts
+        # the edited question goes first in the next playthrough (the player has not seen the new version)
+        assert seen_prompts[0] == new_prompt
 
         # 8. editor feedback changes system behaviour (weights) and is logged; reset restores
         v = c.post(f"/api/questions/{q0['id']}/vote", json={"vote": "down"}).json()

@@ -60,8 +60,10 @@ def edit_question(db: Session, q: Question, data: dict) -> Question:
             r.status = "superseded"
     q.version += 1
     q.edits += 1
-    db.add(QuestionRevision(question_id=q.id, version=q.version, status="current", author="editor", content=clean,
-                            warnings=warnings, note=data.get("note") or "Правка редактора", reviewed_at=utcnow()))
+    # append through the relationship so the loaded q.revisions stays up to date in this session
+    q.revisions.append(QuestionRevision(version=q.version, status="current", author="editor", content=clean,
+                                        warnings=warnings, note=data.get("note") or "Правка редактора",
+                                        reviewed_at=utcnow()))
     _apply_content(q, clean)
     q.warnings = warnings
     q.status = "approved"
@@ -117,10 +119,10 @@ async def regenerate_question(db: Session, q: Question, generator: str = "rule")
             r.note = (r.note + " · заменён новым черновиком").strip(" ·")
     content = {k: best.get(k) for k in CONTENT_KEYS}
     content["tags"] = best["tags"]
-    rev = QuestionRevision(question_id=q.id, version=None, status="pending", author=f"generator:{best['tags'].get('origin', generator)}",
+    rev = QuestionRevision(version=None, status="pending", author=f"generator:{best['tags'].get('origin', generator)}",
                            content=content, warnings=best["warnings"],
                            note="Черновик перегенерации: ждёт проверки редактора, текущий вопрос не изменён")
-    db.add(rev)
+    q.revisions.append(rev)
     db.commit()
     return rev
 

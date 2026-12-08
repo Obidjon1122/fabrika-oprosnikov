@@ -42,6 +42,17 @@ def test_pick_next_follows_player_rating():
     assert nxt.id == 2
 
 
+def test_edited_question_goes_first_until_seen():
+    qs = [_q(1, 1000), _q(2, 1500), _q(3, 1010)]
+    qs[1].version = 2  # changed by the editor, far from the player's level
+    params = {"player.target_offset": 50.0}
+    q, reason = adaptation.pick_next(qs, 1000, params, set(), random.Random(1), priority={2})
+    assert q.id == 2 and "исправлен редактором" in reason
+    # once answered (or with no priority) the usual rating rule applies
+    q, _ = adaptation.pick_next(qs, 1000, params, {2}, random.Random(1), priority={2})
+    assert q.id in (1, 3)
+
+
 def test_low_weight_question_is_avoided():
     qs = [_q(1, 1040, weight=0.1), _q(2, 1100, weight=1.0)]
     q, _ = adaptation.pick_next(qs, 1000, {"player.target_offset": 50.0}, set(), random.Random(2))

@@ -124,7 +124,10 @@ def elo_update(r_player: float, r_question: float, partial: float, time_ms: int,
 
 
 def pick_next(questions: list[Question], player_rating: float, params: dict, asked: set[int],
-              rng: random.Random | None = None) -> tuple[Question | None, str]:
+              rng: random.Random | None = None, priority: set[int] | None = None) -> tuple[Question | None, str]:
+    """Next question: rating closest to player + offset, divided by the question weight.
+    `priority` — questions changed by the editor that this player has not seen in their current
+    version: they go first, so an edit is visible in the very next playthrough."""
     rng = rng or random.Random()
     pool = [q for q in questions if q.enabled and q.id not in asked]
     if not pool:
@@ -134,8 +137,12 @@ def pick_next(questions: list[Question], player_rating: float, params: dict, ask
     def cost(q: Question) -> float:
         return abs(q.rating - target) / max(q.weight, 0.1) + rng.uniform(0, 12)
 
-    best = min(pool, key=cost)
+    fresh = [q for q in pool if priority and q.id in priority]
+    best = min(fresh or pool, key=cost)
     lvl = LEVEL_LABELS[level_of(best.rating)]
+    if fresh:
+        return best, (f"Вопрос исправлен редактором (версия {best.version}), а вы ещё не видели новую версию — "
+                      f"показываем его в первую очередь. Это {lvl} вопрос (рейтинг {best.rating:.0f}).")
     reason = (f"Ваш рейтинг {player_rating:.0f} → ищем вопрос около {target:.0f}. "
               f"Выбран {lvl} вопрос (рейтинг {best.rating:.0f}, вес {best.weight:.2f}) из {len(pool)} оставшихся.")
     return best, reason

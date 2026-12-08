@@ -99,6 +99,19 @@ def _play_state(play: Play) -> dict:
             "correct": round(play.correct, 2), "rating_start": play.rating_start, "rating_end": play.rating_end}
 
 
+def edited_unseen(db: Session, player_id: str, questions: list[Question]) -> set[int]:
+    """Questions changed by the editor (version > 1) that this player has not answered in that version."""
+    edited = {q.id: q.version for q in questions if q.version > 1}
+    if not edited:
+        return set()
+    rows = db.execute(
+        select(Answer.question_id, Answer.question_version).join(Play, Play.id == Answer.play_id)
+        .where(Play.player_id == player_id, Answer.question_id.in_(list(edited)))
+    )
+    seen = {(qid, ver) for qid, ver in rows}
+    return {qid for qid, v in edited.items() if (qid, v) not in seen}
+
+
 class StartIn(BaseModel):
     quiz_id: int
     player_id: str
@@ -125,7 +138,8 @@ def start(body: StartIn, db: Session = Depends(get_db)):
     db.add(play)
     db.flush()
     params = adaptation.get_params(db)
-    q, reason = adaptation.pick_next(enabled, player.rating, params, set(), random.Random(play.id))
+    q, reason = adaptation.pick_next(enabled, player.rating, params, set(), random.Random(play.id),
+                                     priority=edited_unseen(db, player.id, enabled))
     payload = _present(db, play, q, reason)
     db.commit()
     return {"play": _play_state(play), "quiz": {"id": quiz.id, "title": quiz.title, "mechanic": quiz.mechanic,
@@ -209,7 +223,8 @@ def answer(play_id: int, body: AnswerIn, db: Session = Depends(get_db)):
         result["finished"] = True
     else:
         nq, reason = adaptation.pick_next(enabled, player.rating, params, set(play.asked),
-                                          random.Random(f"{play.id}:{play.answered}"))
+                                          random.Random(f"{play.id}:{play.answered}"),
+                                          priority=edited_unseen(db, player.id, enabled))
         if nq is None:
             play.status = "finished"
             play.finished_at = utcnow()
