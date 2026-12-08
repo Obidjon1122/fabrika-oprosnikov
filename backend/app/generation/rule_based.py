@@ -446,11 +446,44 @@ class Gen:
             out.append(q)
         return out
 
+    # categories where «another value of the same kind» is reliably wrong for this topic
+    ENTITY_SAFE = {"place", "country", "occupation", "genre", "work", "related"}
+
+    def _entity_pool(self, f: dict) -> list[str]:
+        """Distractors for a masked name: same category, never a true value of the topic
+        (e.g. his other occupations), never something the sentence itself mentions."""
+        sent = normalize(f["snippet"])
+        if f["is_human"]:
+            return [p for p in f["pool"] if normalize(p) != normalize(f["answer"]) and normalize(p) not in sent]
+        if f["category"] not in self.ENTITY_SAFE:
+            return []  # awards, organisations, positions: a person often has many of them
+        true_vals = {v for x in self.facts if x["type"] == "wd_item" for v in x["values"]}
+        if f["category"] == "related":
+            pool = f["pool"]
+        else:
+            pool = self._category_pool(f["category"], exclude=true_vals | {f["answer"]})
+        true_n = {normalize(v) for v in true_vals}
+        article = self._article_text()
+
+        def risky(x: str) -> bool:
+            n = normalize(x)
+            # anything the article mentions or Wikidata lists for the topic may be true as well
+            return n == normalize(f["answer"]) or n in true_n or (len(n) >= 4 and n in article)
+
+        return [p for p in pool if not risky(p)]
+
+    def _article_text(self) -> str:
+        if not hasattr(self, "_article_norm"):
+            parts = [m.text for m in [self.mat.summary, *self.mat.sections] if m is not None]
+            self._article_norm = normalize(" ".join(parts))
+        return self._article_norm
+
     def from_entity_sentence(self, f: dict) -> list[dict]:
         out = []
-        pool = [p for p in f["pool"] if normalize(p) != normalize(f["answer"])]
+        pool = self._entity_pool(f)
         who = "Чья фамилия пропущена" if f["is_human"] else "Что пропущено"
-        opts = self._mcq(f["answer"], pool)
+        # short articles know few names: 3 honest options are better than a 4th risky one
+        opts = self._mcq(f["answer"], pool) or self._mcq(f["answer"], pool, n=3)
         if opts:
             q = self._base(f, "mcq", f"{who}? «{f['masked']}»", *opts, f"В источнике: «{f['snippet']}»")
             q["tags"]["template"] = "cloze_entity"

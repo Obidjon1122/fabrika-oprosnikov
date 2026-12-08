@@ -292,8 +292,12 @@ async def stage_assemble(db: Session, job: GenerationJob, ctx: dict) -> str:
                                     content=content, warnings=c.get("warnings", []), note="Создано генератором"))
         quiz.subtopic = subtopic_for(quiz.kind, chosen)
         if quiz.kind == "expert":
+            # name it after the deepest part of the article it uses (not the summary / introduction)
             text_secs = Counter(c["tags"].get("section") for c in chosen
-                                if c["tags"].get("source_kind") in ("section", "lead") and c["tags"].get("section"))
+                                if c["tags"].get("source_kind") == "section" and c["tags"].get("section"))
+            if not text_secs:
+                text_secs = Counter(c["tags"].get("section") for c in chosen
+                                    if c["tags"].get("source_kind") == "lead" and c["tags"].get("section"))
             if text_secs:
                 quiz.title = "Эксперт: " + text_secs.most_common(1)[0][0].split("→")[-1].strip()[:60]
         quiz.questions_per_play = min(spec["per_play"], len(chosen))

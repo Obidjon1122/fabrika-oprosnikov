@@ -108,34 +108,65 @@ def assemble(cands: list[dict], params: dict, seed: int, generator: str = "rule"
             used.add(c["tags"]["fact_key"])
             used.update(c["tags"].get("covers", []))
 
+    # Two passes. 1) every quiz gets enough questions for one full game (per_play), so thin material
+    # yields as many complete quizzes as possible; 2) leftovers top the pools up to their full size.
+    full: dict[str, int] = {}
     for kind in ASSIGN_ORDER:
         spec = SPEC_BY_KIND[kind]
+        w = params.get(f"generation.mech.{spec['mechanic']}", 1.0)
+        full[kind] = spec["pool"] if kind == "expert" else max(MIN_QUESTIONS, round(spec["pool"] * clamp(w, 0.5, 1.5)))
+
+    def eligible(kind: str, chosen: list[dict]) -> list[dict]:
+        elig = [c for c in cands if _accepts(kind, c, False) and free(c) and c not in chosen]
+        if len(elig) < full[kind]:
+            elig += [c for c in cands if _accepts(kind, c, True) and free(c) and c not in chosen and c not in elig]
+        return elig
+
+    complete: set[str] = set()
+    for kind in ASSIGN_ORDER:  # pass 1
+        spec = SPEC_BY_KIND[kind]
+        n = min(full[kind], spec["per_play"])
         if kind == "expert":
             weights = {m: params.get(f"generation.mech.{m}", 1.0) for m in MECH_LABELS}
             total_w = sum(weights.values()) or 1.0
             chosen: list[dict] = []
             for m in MECH_LABELS:
-                n_m = round(spec["pool"] * weights[m] / total_w)
+                n_m = round(n * weights[m] / total_w)
                 elig = [c for c in cands if c["mechanic"] == m and free(c) and c not in chosen]
                 sel = _select(kind, elig, n_m, params, rng, generator)
                 take(sel)  # facts used by one mechanic are not reused by another one
                 chosen += sel
-            if len(chosen) < spec["pool"]:  # fill the gap with whatever is left
-                rest = [c for c in cands if free(c) and c not in chosen]
-                chosen += _select(kind, rest, spec["pool"] - len(chosen), params, rng, generator)
-            mix = Counter(c["mechanic"] for c in chosen)
-            log.append("«Эксперт»: состав по весам механик — " + ", ".join(f"{MECH_LABELS[m]} {mix.get(m, 0)}" for m in MECH_LABELS))
+            if len(chosen) < n:  # fill the gap with whatever is left
+                chosen += _select(kind, [c for c in cands if free(c) and c not in chosen], n - len(chosen),
+                                  params, rng, generator)
         else:
-            w = params.get(f"generation.mech.{spec['mechanic']}", 1.0)
-            n = max(MIN_QUESTIONS, round(spec["pool"] * clamp(w, 0.5, 1.5)))
-            elig = [c for c in cands if _accepts(kind, c, False) and free(c)]
-            if len(elig) < n:
-                elig += [c for c in cands if _accepts(kind, c, True) and free(c) and c not in elig]
-            chosen = _select(kind, elig, n, params, rng, generator)
+            chosen = _select(kind, eligible(kind, []), n, params, rng, generator)
+        if kind != "expert" and len(chosen) < MIN_QUESTIONS:
+            # this quiz will be reported as an error: give its facts back to the quizzes that follow
+            log.append(f"«{spec['title']}»: только {len(chosen)} подходящих вопр. (нужно {MIN_QUESTIONS}) — "
+                       "материал передан следующим опросникам")
+        else:
+            take(chosen)
+            complete.add(kind)
+        result[kind] = chosen
+
+    for kind in ASSIGN_ORDER:  # pass 2
+        chosen = result[kind]
+        if kind not in complete or len(chosen) >= full[kind]:
+            continue
+        keys = {c["tags"]["fact_key"] for c in chosen}
+        pool = [c for c in (cands if kind == "expert" else eligible(kind, chosen))
+                if free(c) and c not in chosen and c["tags"]["fact_key"] not in keys]
+        extra = _select(kind, pool, full[kind] - len(chosen), params, rng, generator)
+        take(extra)
+        chosen += extra
+
+    for kind in ASSIGN_ORDER:
+        chosen = result[kind]
         rng.shuffle(chosen)
         chosen.sort(key=lambda c: c["difficulty"])
-        take(chosen)
-        result[kind] = chosen
+    mix = Counter(c["mechanic"] for c in result["expert"])
+    log.append("«Эксперт»: состав по весам механик — " + ", ".join(f"{MECH_LABELS[m]} {mix.get(m, 0)}" for m in MECH_LABELS))
     return result, log
 
 

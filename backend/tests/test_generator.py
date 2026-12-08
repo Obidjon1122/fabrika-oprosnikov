@@ -41,6 +41,27 @@ def test_options_are_distinct_people(title):
             assert len(keys) == len(set(keys)), c["options"]
 
 
+@pytest.mark.parametrize("title", TITLES)
+def test_entity_cloze_has_a_single_correct_answer(title):
+    """Distractors of «what is missing» must be wrong: not mentioned in the sentence itself and not
+    another true Wikidata value of the topic (e.g. the actor's other occupations)."""
+    from app.textutil import normalize
+
+    mat = material(title)
+    facts = extract_facts(mat)
+    true_vals = {normalize(v) for f in facts if f["type"] == "wd_item" for v in f["values"]}
+    for c in generate_candidates(mat, facts, seed=2):
+        if c["tags"].get("template") != "cloze_entity":
+            continue
+        sent = normalize(c["support_snippet"])
+        for o in c["options"]:
+            if o["id"] == c["answer"]:
+                continue
+            n = normalize(o["text"])
+            assert n not in sent, (c["prompt"], o["text"])
+            assert n not in true_vals, (c["prompt"], o["text"])
+
+
 def test_five_quizzes_differ_and_use_both_mechanics():
     mat = material(TITLES[0])
     cands = generate_candidates(mat, extract_facts(mat), seed=1)

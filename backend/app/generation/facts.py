@@ -8,7 +8,9 @@ import re
 from dataclasses import dataclass, field
 from datetime import date
 
-from ..textutil import display_name, split_sentences, strip_parenthetical, years_in
+from ..textutil import MONTHS_GEN, MONTHS_NOM, display_name, normalize, split_sentences, strip_parenthetical, years_in
+
+MONTH_WORDS = set(MONTHS_GEN) | set(MONTHS_NOM) | {"год", "года", "году", "годах", "годы"}
 
 
 @dataclass
@@ -173,7 +175,7 @@ def extract_facts(mat: Material, max_sentence_facts: int = 140) -> list[dict]:
             if not (40 <= len(sent) <= 300) or sent.startswith("Краткое описание:"):
                 continue
             hit = find_entity(sent, lex, mat)
-            if not hit:
+            if not hit or not _has_context(hit["masked"]):
                 continue
             n_ent += 1
             facts.append({"key": f"sent:{_h(sent.lower())}", "type": "entity_sentence", "source_id": m.id,
@@ -195,12 +197,16 @@ def extract_facts(mat: Material, max_sentence_facts: int = 140) -> list[dict]:
 
     # ---- images (Commons) with a known subject
     seen_labels: set[str] = set()
+    article = normalize(" ".join(x.text for x in text_sources))
     for m in mat.images:
-        label = m.meta.get("label")
+        label = clean_label(m.meta.get("label"))
         if not label or label.lower() in seen_labels:
             continue
-        seen_labels.add(label.lower())
         rel = m.meta.get("relation", "")
+        if rel == "похожая статья" and not (_mentioned(label, article, bool(m.meta.get("is_human")))
+                                             or _shares_stem(label, mat.short)):
+            continue  # search-similar article, never mentioned and of another kind: too weak a link
+        seen_labels.add(label.lower())
         diff = 1 if m.meta.get("is_topic") else (3 if rel == "иллюстрация из статьи" else 2)
         facts.append({"key": f"img:{_h(label.lower())}", "type": "image", "source_id": m.id, "source_kind": "media",
                       "section": "Медиа", "section_index": 0, "difficulty": diff,
@@ -209,12 +215,14 @@ def extract_facts(mat: Material, max_sentence_facts: int = 140) -> list[dict]:
     return facts
 
 
-def entity_lexicon(mat: Material) -> dict[str, list[str]]:
-    """Known names from Wikidata values, pictured entities and related articles, by category."""
-    lex: dict[str, list[str]] = {"person": [], "other": []}
+def entity_lexicon(mat: Material) -> dict:
+    """Known names from Wikidata values, pictured entities and related articles.
+    person/other — labels; cat — category of each non-person label: the Wikidata category
+    (place, country, occupation, ...) or 'related' for related articles and pictured entities."""
+    lex: dict = {"person": [], "other": [], "cat": {}}
     topic_stems = {w[:5].lower() for w in re.findall(r"\w+", mat.label) if len(w) >= 4}
 
-    def add(label: str, human: bool) -> None:
+    def add(label: str, human: bool, category: str) -> None:
         if not label or not mat.cyr_ok(label) or len(label) > 60:
             return
         words = re.findall(r"\w+", label)
@@ -223,18 +231,54 @@ def entity_lexicon(mat: Material) -> dict[str, list[str]]:
         if not human and label.lower() == mat.short.lower():
             return
         lex["person" if human else "other"].append(label)
+        if not human:
+            lex["cat"].setdefault(label, category)
 
+    wd_cat: dict[str, str] = {}  # Wikidata property label -> category («Награды» -> award)
     if mat.wikidata:
         for f in mat.wikidata.meta.get("facts", []):
+            wd_cat[f["label"]] = f.get("category") or "other"
             if f["kind"] == "item":
                 for v in f["values"]:
-                    add(v["text"], bool(v.get("is_human")))
+                    add(v["text"], bool(v.get("is_human")), f.get("category") or "other")
     for im in mat.images:
         if im.meta.get("label") and not im.meta.get("is_topic"):
-            add(im.meta["label"], bool(im.meta.get("is_human")))
+            rel = im.meta.get("relation", "")
+            cat = "related" if rel == "похожая статья" else wd_cat.get(rel, "article_image")
+            add(clean_label(im.meta["label"]), bool(im.meta.get("is_human")), cat)
     for r in mat.related:
-        add(r.meta.get("label") or r.title, bool(r.meta.get("is_human")))
-    return {k: list(dict.fromkeys(v)) for k, v in lex.items()}
+        add(r.meta.get("label") or r.title, bool(r.meta.get("is_human")), "related")
+    lex["person"] = list(dict.fromkeys(lex["person"]))
+    lex["other"] = list(dict.fromkeys(lex["other"]))
+    return lex
+
+
+def clean_label(label: str | None) -> str:
+    """Commons descriptions often end with a period: «Премия ФСБ.» -> «Премия ФСБ» (initials are kept)."""
+    label = (label or "").strip()
+    if label.endswith(".") and not re.search(r"(?:^|\s)\w\.$", label):
+        label = label[:-1].rstrip()
+    return label
+
+
+def _mentioned(label: str, article_norm: str, human: bool) -> bool:
+    if human:
+        sn = surname(label)
+        return len(sn) >= 4 and normalize(sn[: max(4, len(sn) - 2)]) in article_norm
+    return normalize(label) in article_norm
+
+
+def _shares_stem(a: str, b: str) -> bool:
+    """«Крушение на станции Каменская» ~ «Крушение на перегоне Ерал — Симская» (same kind of thing)."""
+    stems = lambda x: {w[:5].lower() for w in re.findall(r"[^\W\d_]+", x) if len(w) >= 5}  # noqa: E731
+    return bool(stems(a) & stems(b))
+
+
+def _has_context(masked: str) -> bool:
+    """«____ (4 сентября 1974).» cannot be answered: keep sentences with at least 4 meaningful words."""
+    rest = masked.replace("____", " ")
+    words = [w for w in re.findall(r"[^\W\d_]+", rest) if len(w) >= 3 and w.lower() not in MONTH_WORDS]
+    return len(words) >= 4
 
 
 def surname(label: str) -> str:
@@ -242,9 +286,10 @@ def surname(label: str) -> str:
     return words[-1] if words else label
 
 
-def find_entity(sent: str, lex: dict[str, list[str]], mat: Material) -> dict | None:
+def find_entity(sent: str, lex: dict, mat: Material) -> dict | None:
     """Find a known name in the sentence. Persons are matched by surname stem (handles Russian case
-    endings: «Бортко», «Миркурбанова»); other entities by exact text."""
+    endings: «Бортко», «Миркурбанова»); other entities by exact text. Distractors are chosen later by
+    the generator (same category, never a true value of the topic, never a word of the sentence)."""
     for label in lex["person"]:
         sn = surname(label)
         if len(sn) < 4:
@@ -260,9 +305,10 @@ def find_entity(sent: str, lex: dict[str, list[str]], mat: Material) -> dict | N
             continue
         m = re.search(rf"(?<!\w){re.escape(label)}(?!\w)", sent)
         if m:
-            pool = [x for x in lex["other"] if x != label]
+            cat = lex["cat"].get(label, "related")
+            pool = [x for x in lex["other"] if x != label and lex["cat"].get(x) == cat]
             return {"answer": label, "token": m.group(0), "masked": sent[: m.start()] + "____" + sent[m.end():],
-                    "category": "other", "is_human": False, "pool": pool}
+                    "category": cat, "is_human": False, "pool": pool}
     return None
 
 
